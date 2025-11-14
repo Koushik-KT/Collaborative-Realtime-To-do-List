@@ -1,0 +1,6 @@
+# Firebase
+firebase-debug.log
+.firebase/
+.firebaserc # Optional, but good practice
+/node_modules/
+/public/
