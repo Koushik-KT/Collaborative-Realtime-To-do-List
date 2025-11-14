@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-Time To-Do List</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for better aesthetics */
+        :root {
+            font-family: 'Inter', sans-serif;
+        }
+        .container-card {
+            box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        .todo-item {
+            transition: all 0.3s ease;
+        }
+        .todo-item:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+        }
+    </style>
+</head>
+<body class="bg-gray-50 flex items-center justify-center min-h-screen p-4">
+
+    <div id="app" class="w-full max-w-lg container-card bg-white rounded-xl p-6 md:p-8">
+        <h1 class="text-3xl font-bold text-center text-gray-800 mb-6 flex items-center justify-center">
+            <svg class="w-8 h-8 mr-2 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg>
+            Collaborative To-Do
+        </h1>
+
+        <p id="auth-status" class="text-xs text-center text-gray-500 mb-4"></p>
+
+        <!-- Task Input Form -->
+        <form id="task-form" class="flex mb-4 space-x-2">
+            <input
+                id="task-input"
+                type="text"
+                placeholder="Add a new collaborative task..."
+                required
+                class="flex-grow p-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 transition duration-150"
+            >
+            <button
+                type="submit"
+                id="add-task-btn"
+                class="px-4 py-3 bg-indigo-600 text-white font-medium rounded-lg hover:bg-indigo-700 transition duration-150 shadow-md disabled:opacity-50"
+                disabled
+            >
+                Add
+            </button>
+        </form>
+        
+        <!-- Mass Action Buttons -->
+        <div class="mb-6 flex justify-between items-center space-x-2">
+            <button
+                id="mark-all-btn"
+                class="flex-1 text-sm px-3 py-2 bg-green-500 text-white font-medium rounded-lg hover:bg-green-600 transition duration-150 shadow-md disabled:opacity-50"
+                disabled
+            >
+                Mark All as Complete
+            </button>
+            <button
+                id="clear-completed-btn"
+                class="flex-1 text-sm px-3 py-2 bg-red-400 text-white font-medium rounded-lg hover:bg-red-500 transition duration-150 shadow-md disabled:opacity-50"
+                disabled
+            >
+                Clear Completed
+            </button>
+        </div>
+
+
+        <!-- To-Do List Container -->
+        <div id="task-list" class="space-y-3">
+            <p id="loading-message" class="text-center text-gray-500">Loading tasks...</p>
+        </div>
+
+        <div id="error-message" class="hidden mt-4 p-3 bg-red-100 text-red-700 border border-red-300 rounded-lg"></div>
+    </div>
+
+    <!-- Firebase JS Imports -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { 
+            getFirestore, 
+            doc, 
+            addDoc, 
+            onSnapshot, 
+            collection, 
+            query, 
+            orderBy, 
+            deleteDoc, 
+            setLogLevel,
+            updateDoc, // For single task update
+            writeBatch // For mass actions
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- GLOBAL VARIABLES (Provided by Canvas Environment) ---
+        
+        // 🚨 CRITICAL: PASTE YOUR FIREBASE CONFIG OBJECT HERE (e.g., { apiKey: "AIza...", projectId: "..." })
+        const YOUR_FIREBASE_CONFIG = apiKey: "AIzaSyDTFFQjz_l7UkaTpb5nq_Q3IYrexMcX4ss",
+  authDomain: "collaborative-to-do-list-ea6d7.firebaseapp.com",
+  projectId: "collaborative-to-do-list-ea6d7",
+  storageBucket: "collaborative-to-do-list-ea6d7.firebasestorage.app",
+  messagingSenderId: "8191708146",
+  appId: "1:8191708146:web:188f1966c4d3eba305f96b",
+  measurementId: "G-Q9SXN0D94H";
+        
+        // IMPORTANT: The app ID used here must match the one used in your Firestore Security Rules.
+        const YOUR_APP_ID = 'collaborative-todo-prod'; 
+
+
+        // --- APPLICATION STARTUP ---
+        const appId = YOUR_APP_ID;
+        // If YOUR_FIREBASE_CONFIG is null, it falls back to the injected global var (if available).
+        const firebaseConfig = YOUR_FIREBASE_CONFIG || (typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null);
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // ** FIX: Wrap all initialization and logic in an async IIFE to make the early 'return' statement legal. **
+        (async () => {
+            if (!firebaseConfig) {
+                document.getElementById('error-message').textContent = 'Firebase configuration is missing. Please check your config variables.';
+                document.getElementById('error-message').classList.remove('hidden');
+                document.getElementById('loading-message').textContent = 'Cannot initialize Firebase.';
+                return; // Now legal inside this async function
+            }
+
+            // Initialize Firebase
+            const app = initializeApp(firebaseConfig);
+            const db = getFirestore(app);
+            const auth = getAuth(app);
+            
+            // Use debug logging for development
+            setLogLevel('Debug');
+
+            let currentUserId = null;
+            let isAuthReady = false;
+            let globalTasks = []; // Holds the list of tasks from the last snapshot
+
+            const authStatusEl = document.getElementById('auth-status');
+            const taskFormEl = document.getElementById('task-form');
+            const taskInputEl = document.getElementById('task-input');
+            const addTaskBtnEl = document.getElementById('add-task-btn');
+            const taskListEl = document.getElementById('task-list');
+            const loadingMessageEl = document.getElementById('loading-message');
+            const errorMessageEl = document.getElementById('error-message');
+            const markAllBtnEl = document.getElementById('mark-all-btn');
+            const clearCompletedBtnEl = document.getElementById('clear-completed-btn');
+
+            /**
+             * Gets the Firestore collection path for public, collaborative data.
+             * Using 'todos' as the collection name.
+             */
+            function getCollectionPath() {
+                // IMPORTANT: The app ID used here must match the one used in your Firestore Security Rules.
+                return `/artifacts/${appId}/public/data/todos`;
+            }
+
+            /**
+             * Renders the list of tasks to the DOM.
+             * @param {Array<Object>} tasks - Array of task objects.
+             */
+            function renderTasks(tasks) {
+                globalTasks = tasks; // Store locally for mass action functions
+                taskListEl.innerHTML = '';
+                if (tasks.length === 0) {
+                    taskListEl.innerHTML = '<p class="text-center text-gray-500 p-4 bg-gray-100 rounded-lg">No tasks yet! Add one above.</p>';
+                }
+
+                tasks.forEach(task => {
+                    const isOwner = task.userId === currentUserId;
+                    const isCompleted = task.completed || false;
+                    
+                    const taskEl = document.createElement('div');
+                    // Apply line-through and opacity for completed tasks
+                    taskEl.className = `todo-item flex items-center justify-between p-3 bg-white border border-gray-200 rounded-lg ${isCompleted ? 'opacity-60 line-through' : ''}`;
+                    
+                    taskEl.innerHTML = `
+                        <div class="flex items-center flex-grow min-w-0">
+                            <input 
+                                type="checkbox" 
+                                data-id="${task.id}" 
+                                ${isCompleted ? 'checked' : ''} 
+                                class="task-checkbox flex-shrink-0 mr-3 h-5 w-5 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 cursor-pointer"
+                            >
+                            <p class="text-gray-700 break-words pr-2 min-w-0">
+                                ${task.task}
+                                <span class="block text-xs text-gray-400 mt-1">
+                                    Added by: ${isOwner ? 'You' : task.userId.substring(0, 8)}...
+                                </span>
+                            </p>
+                        </div>
+                        ${isOwner ? `
+                            <button data-id="${task.id}" class="delete-btn flex-shrink-0 ml-2 p-2 text-red-500 hover:text-red-700 rounded-full transition duration-150">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3"></path></svg>
+                            </button>
+                        ` : ''}
+                    `;
+                    taskListEl.appendChild(taskEl);
+                });
+
+                // Attach listeners for single task completion toggle
+                document.querySelectorAll('.task-checkbox').forEach(checkbox => {
+                    checkbox.addEventListener('change', (e) => {
+                        const taskId = e.currentTarget.dataset.id;
+                        toggleTaskCompletion(taskId, e.currentTarget.checked);
+                    });
+                });
+
+                // Attach listeners for delete buttons
+                document.querySelectorAll('.delete-btn').forEach(button => {
+                    button.addEventListener('click', (e) => {
+                        const taskId = e.currentTarget.dataset.id;
+                        deleteTask(taskId);
+                    });
+                });
+                
+                // Update status of mass action buttons
+                markAllBtnEl.disabled = tasks.length === 0 || tasks.every(t => t.completed);
+                const completedCount = tasks.filter(t => t.completed).length;
+                clearCompletedBtnEl.disabled = completedCount === 0;
+            }
+
+            /**
+             * Adds a new task to Firestore.
+             * @param {Event} e - Form submission event.
+             */
+            async function addTask(e) {
+                e.preventDefault();
+                if (!currentUserId) return;
+
+                const taskText = taskInputEl.value.trim();
+                if (!taskText) return;
+
+                try {
+                    await addDoc(collection(db, getCollectionPath()), {
+                        userId: currentUserId,
+                        task: taskText,
+                        timestamp: Date.now(),
+                        completed: false // NEW FIELD
+                    });
+                    taskInputEl.value = ''; // Clear input on success
+                } catch (error) {
+                    console.error("Error adding document: ", error);
+                    errorMessageEl.textContent = `Error adding task: ${error.message}`;
+                    errorMessageEl.classList.remove('hidden');
+                }
+            }
+
+            /**
+             * Toggles the completion status of a single task.
+             * @param {string} taskId - The ID of the document to update.
+             * @param {boolean} isCompleted - The new completion status.
+             */
+            async function toggleTaskCompletion(taskId, isCompleted) {
+                try {
+                    await updateDoc(doc(db, getCollectionPath(), taskId), {
+                        completed: isCompleted
+                    });
+                } catch (error) {
+                    console.error("Error toggling task completion: ", error);
+                    errorMessageEl.textContent = `Error toggling status: ${error.message}`;
+                    errorMessageEl.classList.remove('hidden');
+                }
+            }
+
+            /**
+             * Marks all currently displayed tasks as complete using a Write Batch.
+             */
+            async function markAllAsComplete() {
+                if (globalTasks.length === 0) return;
+                errorMessageEl.classList.add('hidden');
+
+                const incompleteTasks = globalTasks.filter(task => !task.completed);
+                if (incompleteTasks.length === 0) return;
+
+                const batch = writeBatch(db);
+                
+                try {
+                    // Only update incomplete tasks to minimize write operations
+                    incompleteTasks.forEach(task => {
+                        const taskRef = doc(db, getCollectionPath(), task.id);
+                        batch.update(taskRef, { completed: true });
+                    });
+
+                    await batch.commit();
+                    console.log("Successfully marked all as complete.");
+                } catch (error) {
+                    console.error("Error marking all documents as complete: ", error);
+                    errorMessageEl.textContent = `Error marking all: ${error.message}`;
+                    errorMessageEl.classList.remove('hidden');
+                }
+            }
+
+            /**
+             * Clears (deletes) all completed tasks using a Write Batch.
+             */
+            async function clearCompletedTasks() {
+                errorMessageEl.classList.add('hidden');
+                const completedTasks = globalTasks.filter(task => task.completed);
+                
+                if (completedTasks.length === 0) return;
+
+                const batch = writeBatch(db);
+                
+                try {
+                    completedTasks.forEach(task => {
+                        const taskRef = doc(db, getCollectionPath(), task.id);
+                        batch.delete(taskRef);
+                    });
+
+                    await batch.commit();
+                    console.log("Successfully cleared completed tasks.");
+                } catch (error) {
+                    console.error("Error clearing completed tasks: ", error);
+                    errorMessageEl.textContent = `Error clearing completed: ${error.message}`;
+                    errorMessageEl.classList.remove('hidden');
+                }
+            }
+
+            /**
+             * Deletes a task from Firestore.
+             * @param {string} taskId - The ID of the document to delete.
+             */
+            async function deleteTask(taskId) {
+                try {
+                    await deleteDoc(doc(db, getCollectionPath(), taskId));
+                } catch (error) {
+                    console.error("Error deleting document: ", error);
+                    errorMessageEl.textContent = `Error deleting task: ${error.message}`;
+                    errorMessageEl.classList.remove('hidden');
+                }
+            }
+
+            /**
+             * Sets up the real-time listener for tasks.
+             */
+            function setupRealTimeListener() {
+                if (!isAuthReady || !currentUserId) return;
+
+                // Clear loading message
+                loadingMessageEl.classList.add('hidden');
+                errorMessageEl.classList.add('hidden');
+
+                // Sorting by timestamp ensures new items are at the top
+                const q = query(collection(db, getCollectionPath()), orderBy("timestamp", "desc"));
+                
+                // onSnapshot provides real-time updates whenever data changes
+                onSnapshot(q, (querySnapshot) => {
+                    const tasks = [];
+                    querySnapshot.forEach((doc) => {
+                        tasks.push({ id: doc.id, ...doc.data() }); 
+                    });
+                    renderTasks(tasks); // renderTasks now handles button state and listeners
+                }, (error) => {
+                    console.error("Error listening to collection: ", error);
+                    errorMessageEl.textContent = `Real-time error: ${error.message}`;
+                    errorMessageEl.classList.remove('hidden');
+                });
+
+                // Enable form interactions and mass action buttons
+                addTaskBtnEl.disabled = false;
+                taskFormEl.addEventListener('submit', addTask);
+                
+                markAllBtnEl.addEventListener('click', markAllAsComplete);
+                clearCompletedBtnEl.addEventListener('click', clearCompletedTasks);
+            }
+
+            /**
+             * Handles the authentication process and initializes the app.
+             */
+            async function initializeAuth() {
+                try {
+                    if (initialAuthToken) {
+                        await signInWithCustomToken(auth, initialAuthToken);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                } catch (error) {
+                    console.error("Auth error:", error);
+                    // Fallback to anonymous sign-in if custom token fails for any reason
+                    try {
+                         await signInAnonymously(auth);
+                    } catch (anonError) {
+                        console.error("Anonymous sign-in failed:", anonError);
+                        authStatusEl.textContent = 'Authentication failed. Please check console.';
+                    }
+                }
+            }
+
+            // Set up the listener for auth state changes
+            onAuthStateChanged(auth, (user) => {
+                isAuthReady = true;
+                if (user) {
+                    currentUserId = user.uid;
+                    authStatusEl.innerHTML = `Signed in as <span class="font-semibold text-indigo-600">${user.uid.substring(0, 8)}...</span> (Collaborative)`;
+                    setupRealTimeListener();
+                } else {
+                    currentUserId = null;
+                    authStatusEl.textContent = 'Not authenticated.';
+                    loadingMessageEl.textContent = 'Waiting for authentication...';
+                    addTaskBtnEl.disabled = true;
+                    markAllBtnEl.disabled = true;
+                    clearCompletedBtnEl.disabled = true;
+                }
+            });
+
+            // Start the authentication process
+            initializeAuth();
+
+        })(); // End of async IIFE
+    </script>
+</body>
+</html>
